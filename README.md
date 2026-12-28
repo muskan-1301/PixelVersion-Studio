@@ -34,7 +34,3 @@ The edit flow prepares a prompt with Gemini and sends the prompt to the image-ge
 ## Verification
 
 The bundled media and version files use paths resolved within the current checkout. The local checks exercised the Streamlit pages and SQLite storage. Search and new-edit checks use simulated provider responses. Live Gemini and image-generation calls require a credentialed run.
-
-## Viva explanation
-
-“The app keeps the original photo and stores edited versions separately. For search, it turns the photo caption and the user’s query into vectors. It compares those vectors to rank matching photos. SQLite records each edit’s prompt, timestamp, and version number so users can review earlier edits.”
