@@ -44,6 +44,7 @@ from database import (
     update_image_tags,
 )
 from image_utils import (
+    media_path,
     save_uploaded_image,
     save_pil_image,
     timestamp_now,
@@ -56,7 +57,7 @@ init_db()
 
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="AI Image Editor",
+    page_title="PixelVersion Studio",
     page_icon="🎨",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -104,7 +105,7 @@ section[data-testid="stSidebar"] { background: #1a1d27; }
 # ══════════════════════════════════════════════════════════════════════════════
 
 with st.sidebar:
-    st.title("🎨 AI Image Editor")
+    st.title("🎨 PixelVersion Studio")
     st.caption("Powered by Google Gemini Vision & Generative AI")
     st.divider()
 
@@ -219,7 +220,7 @@ def page_library():
             for i, img in enumerate(unindexed):
                 try:
                     progress.progress((i) / len(unindexed), text=f"Indexing {img['filename']}...")
-                    cap = caption_image(img["filepath"], "gemini")
+                    cap = caption_image(media_path(img["filepath"]), "gemini")
                     emb = embed_text(cap, "gemini")
                     update_image_caption(img["id"], cap, json.dumps(emb), "gemini")
                     success_count += 1
@@ -242,11 +243,11 @@ def page_library():
     cols = st.columns(4)
     for i, img_row in enumerate(all_images):
         with cols[i % 4]:
-            thumb = img_row["thumbnail"]
+            thumb = media_path(img_row["thumbnail"])
             if thumb and Path(thumb).exists():
                 st.image(thumb, width="stretch")
-            elif Path(img_row["filepath"]).exists():
-                st.image(img_row["filepath"], width="stretch")
+            elif Path(media_path(img_row["filepath"])).exists():
+                st.image(media_path(img_row["filepath"]), width="stretch")
 
             caption_text = img_row["caption"] or "*(not captioned)*"
             st.markdown(f"<div class='img-caption'>{caption_text[:100]}</div>", unsafe_allow_html=True)
@@ -269,11 +270,11 @@ def page_library():
                     st.rerun()
             with bcol2:
                 if st.button("🗑️", key=f"del_{img_row['id']}", width="stretch", help="Delete image"):
-                    for path in [img_row["filepath"], img_row["thumbnail"]]:
+                    for path in [media_path(img_row["filepath"]), media_path(img_row["thumbnail"])]:
                         if path and Path(path).exists():
                             Path(path).unlink(missing_ok=True)
                     for v in get_versions(img_row["id"]):
-                        for vp in [v["filepath"], v["thumbnail"]]:
+                        for vp in [media_path(v["filepath"]), media_path(v["thumbnail"])]:
                             if vp and Path(vp).exists():
                                 Path(vp).unlink(missing_ok=True)
                     delete_image(img_row["id"])
@@ -357,8 +358,7 @@ def page_search():
                     timestamp_now(),
                 )
 
-                st.markdown(f"<div class='section-header'>📋 {len(results)} Result(s) for \"{search_q}\"</div>",
-                            unsafe_allow_html=True)
+                st.subheader(f'{len(results)} result(s) for "{search_q}"')
 
                 if not results:
                     st.warning("No images matched that description above the threshold. Try lowering the minimum match score or rephrasing.")
@@ -372,11 +372,11 @@ def page_search():
                             r_col1, r_col2 = st.columns([1, 3])
 
                             with r_col1:
-                                thumb = img_row["thumbnail"]
+                                thumb = media_path(img_row["thumbnail"])
                                 if thumb and Path(thumb).exists():
                                     st.image(thumb, width="stretch")
-                                elif Path(img_row["filepath"]).exists():
-                                    st.image(img_row["filepath"], width="stretch")
+                                elif Path(media_path(img_row["filepath"])).exists():
+                                    st.image(media_path(img_row["filepath"]), width="stretch")
 
                             with r_col2:
                                 st.markdown(
@@ -489,8 +489,8 @@ def page_edit():
         else:
             ver_choice = st.select_slider("Version", options=ver_labels, value=ver_labels[-1])
 
-        active_path = img_row["filepath"] if ver_choice == "Original" else \
-            next(v for v in versions if v["version_num"] == int(ver_choice[1:]))["filepath"]
+        active_path = media_path(img_row["filepath"]) if ver_choice == "Original" else \
+            media_path(next(v for v in versions if v["version_num"] == int(ver_choice[1:]))["filepath"])
 
         if Path(active_path).exists():
             st.image(active_path, width="stretch", caption=ver_choice)
@@ -512,7 +512,7 @@ def page_edit():
         if st.button("🔄 Re-generate caption with Gemini"):
             with st.spinner("Analyzing image..."):
                 try:
-                    cap = caption_image(img_row["filepath"], "gemini")
+                    cap = caption_image(media_path(img_row["filepath"]), "gemini")
                     emb = embed_text(cap, "gemini")
                     update_image_caption(image_id, cap, json.dumps(emb), "gemini")
                     st.success(f"Caption updated: {cap}")
@@ -528,6 +528,8 @@ def page_edit():
         else:
             st.caption(f"**{len(versions)} version(s)** saved")
             for v in reversed(versions):
+                version_path = media_path(v["filepath"])
+                thumbnail = media_path(v["thumbnail"])
                 with st.container():
                     t_col, i_col = st.columns([2, 3])
                     with t_col:
@@ -539,13 +541,13 @@ def page_edit():
                         )
                         st.caption(f"_{v['prompt'][:60] if v['prompt'] else ''}..._")
                     with i_col:
-                        if v["thumbnail"] and Path(v["thumbnail"]).exists():
-                            st.image(v["thumbnail"], width="stretch")
-                        elif v["filepath"] and Path(v["filepath"]).exists():
-                            st.image(v["filepath"], width="stretch")
+                        if thumbnail and Path(thumbnail).is_file():
+                            st.image(thumbnail, width="stretch")
+                        elif version_path and Path(version_path).is_file():
+                            st.image(version_path, width="stretch")
 
-                    if v["filepath"] and Path(v["filepath"]).exists():
-                        with open(v["filepath"], "rb") as f:
+                    if version_path and Path(version_path).is_file():
+                        with open(version_path, "rb") as f:
                             st.download_button(
                                 f"⬇️ Download v{v['version_num']:03d}",
                                 data=f,
@@ -586,7 +588,7 @@ def page_edit():
     if apply_edit and edit_prompt.strip():
         with st.spinner("✨ Gemini Vision is analyzing and generating the edit..."):
             try:
-                edited_pil = edit_image(img_row["filepath"], edit_prompt.strip(), "gemini")
+                edited_pil = edit_image(media_path(img_row["filepath"]), edit_prompt.strip(), "gemini")
                 vnum = next_version_num(image_id)
                 filepath, thumb = save_pil_image(edited_pil, image_id, vnum)
 
@@ -608,7 +610,7 @@ def page_edit():
                     c1, c2 = st.columns(2)
                     with c1:
                         st.markdown("**Original Image**")
-                        st.image(img_row["filepath"], width="stretch")
+                        st.image(media_path(img_row["filepath"]), width="stretch")
                     with c2:
                         st.markdown(f"**v{vnum:03d} — Edited Result**")
                         st.image(edited_pil, width="stretch")
@@ -621,9 +623,6 @@ def page_edit():
                     file_name=f"{img_row['filename'].rsplit('.', 1)[0]}_v{vnum:03d}.png",
                     mime="image/png",
                 )
-
-                st.session_state["edit_prompt_input"] = ""
-                st.rerun()
 
             except Exception as e:
                 st.error(f"❌ Edit failed: {str(e)}")

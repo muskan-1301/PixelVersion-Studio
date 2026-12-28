@@ -22,6 +22,7 @@ def get_conn() -> sqlite3.Connection:
 
 def init_db() -> None:
     """Create tables and migrate existing schema if needed."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with get_conn() as conn:
         # Core tables
         conn.executescript("""

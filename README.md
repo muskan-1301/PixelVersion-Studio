@@ -1,139 +1,40 @@
-# AI-Powered Image Editing Platform 🎨
+# PixelVersion Studio
 
-> **Course Project — Module 5: Week 2**  
-> **Student:** Muskan Dawar  
-> **Deliverable:** Editing + Versioning  
+**Saras course** · Automate with Gen AI & Agents
+**Student** · Muskan Dawar
 
----
+PixelVersion Studio is a Streamlit photo library with AI-assisted captioning, text search, and editable version history. It stores originals separately from edited copies and uses SQLite to link each version to the image and prompt that produced it.
 
-## 🚀 Quick Start
+## Run locally
 
-```bash
-# 1. Clone repository
-git clone https://github.com/muskan-1301/ai-image-editor.git
-cd ai-image-editor
+Use Python 3.10 or later. Run these commands from the repository root.
 
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Set your Gemini API key
-cp .env.example .env
-# Edit .env and add GEMINI_API_KEY=AIza...
-
-# 4. Run the app
-streamlit run app/main.py
+```sh
+python -m pip install -r requirements.txt
+python -m streamlit run app/main.py
 ```
 
-The app opens automatically at **http://localhost:8501**
+Open `http://localhost:8501`. You can browse the bundled image and its saved version without an API key. For AI features, copy `.env.example` to `.env` and set `GEMINI_API_KEY`, or enter the key in the sidebar. Keep the key out of commits.
 
----
+## Demo
 
-## 🗂️ Project Structure
+1. Open **Image Library** to view the bundled photo or upload a PNG, JPEG, or WebP.
+2. With a working Gemini key, caption and index an image, then search for it using a short description. Search compares the query embedding with saved caption embeddings using cosine similarity.
+3. In **Edit Image**, pick the sample image and open its existing version or apply a prompt. Each new edit saves a separate file with a sequential version number and a download action.
 
-```
-ai-image-editor/
-├── app/
-│   ├── main.py          ← Streamlit UI (Image Library & Edit Modes)
-│   ├── ai_clients.py    ← Google Gemini Vision & Generative AI engine
-│   ├── database.py      ← SQLite schema for images and version tracking
-│   └── image_utils.py   ← File saving, path routing, and thumbnail helpers
-├── data/
-│   ├── images/          ← Master records of uploaded original images
-│   ├── versions/        ← Edited image versions (v001, v002...)
-│   ├── thumbnails/      ← Auto-generated 256x256 thumbnails
-│   └── image_editor.db  ← SQLite relational database
-├── .streamlit/
-│   └── config.toml      ← Dark theme configuration
-├── .env.example         ← API key template
-├── requirements.txt
-└── README.md
-```
-
----
-
-## ✨ Features (Week 2 Deliverable)
-
-### 📚 Image Library
-- Upload images in PNG, JPG, JPEG, and WEBP formats.
-- **Automated Gemini Vision Captioning** on upload using `gemini-2.5-flash`.
-- **Semantic Natural Language Search** using `gemini-embedding-001` and cosine similarity.
-- Delete images and all associated version trees with one click.
-
-### ✏️ Edit Mode
-- Select any uploaded photo from your library.
-- **8 preset one-click edits** (Ocean, Sunset, Palm trees, Oil painting, Winter, Night lights, B&W, Studio lighting).
-- **Custom conversational edit instructions** (e.g., *"add a calm blue ocean with gentle waves in the background"*).
-- Interactive side-by-side comparison (Original vs. Edited version).
-- Instant download button for all generated versions.
-
-### 🕒 Version History Logic
-- Every edit automatically saves a sequential version (`v001`, `v002`, `v003`, etc.).
-- Relational tracking in SQLite with timestamps, prompts used, model metadata, and parent image IDs.
-- Thumbnail preview card for each version.
-- **Interactive Version Slider** allowing users to inspect past states.
-
----
-
-## 🤖 AI Architecture & Pipeline
-
-### 1. Vision & Multimodal Edit Interpretation
-```
-User Prompt + Original Image
-            │
-            ▼
-Google Gemini Vision (gemini-2.5-flash)
-"Inspect image composition, subjects, and style.
- Contextualize the user's edit instruction into a 
- refined scene synthesis prompt."
-            │
-            ▼
-Generative Diffusion Synthesis
-Renders the modified scene preserving the original subject
-            │
-            ▼
-Save Version PNG → Generate 256x256 Thumbnail → Store in SQLite
-```
-
-### 2. Semantic Search Pipeline
-```
-User Query (e.g. "two girls smiling")
-            │
-            ▼
-gemini-embedding-001 (3072-dimensional vector)
-            │
-            ▼
-Cosine Similarity against stored caption embeddings in SQLite
-            │
-            ▼
-Ranked results returned to Library View
-```
-
----
-
-## 📝 Prompt Engineering Templates
-
-### A. Vision Captioning Prompt
-```text
-"Describe this image in 2–3 sentences. Be specific about colours, objects, setting, and mood. Output plain text only."
-```
-
-### B. Multimodal Edit Formulation Prompt
-```text
-"The user wants to edit this picture with the instruction: '{prompt}'.
-Describe the final edited scene in 1 concise, vivid sentence for an AI image generator.
-Keep the core subject/style from the original image and incorporate the edit.
-Return only the scene description."
-```
-
----
-
-## 🛠️ Tech Stack
-
-| Component | Technology |
+| Component | Role |
 |---|---|
-| Frontend UI | Streamlit 1.56+ |
-| Vision & Planning | Google Gemini 2.5 Flash (`google-genai`) |
-| Semantic Search | Gemini Embedding 001 |
-| Database | SQLite3 |
-| Image Processing | Pillow (PIL) |
-| Environment | python-dotenv |
+| `app/main.py` | Library, search, and editing pages |
+| `app/ai_clients.py` | Gemini captioning and embeddings, plus edit prompt preparation and generation |
+| `app/database.py` | SQLite storage for images, versions, and search history |
+| `app/image_utils.py` | Image storage, thumbnail generation, and path resolution for moved libraries |
+
+The edit flow prepares a prompt with Gemini and sends the prompt to the image-generation service. If image generation fails after planning, the app can fall back to a local color adjustment. A fallback may not match the requested edit. Live AI features need an internet connection and a valid Gemini key.
+
+## Verification
+
+The bundled media and version files use paths resolved within the current checkout. The local checks exercised the Streamlit pages and SQLite storage. Search and new-edit checks use simulated provider responses. Live Gemini and image-generation calls require a credentialed run.
+
+## Viva explanation
+
+“The app keeps the original photo and stores edited versions separately. For search, it turns the photo caption and the user’s query into vectors. It compares those vectors to rank matching photos. SQLite records each edit’s prompt, timestamp, and version number so users can review earlier edits.”

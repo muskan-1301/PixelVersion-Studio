@@ -18,6 +18,18 @@ THUMBS_DIR = DATA_ROOT / "thumbnails"
 THUMB_SIZE = (256, 256)
 
 
+def media_path(stored_path: str | None) -> str | None:
+    """Find a managed asset after moving the library or opening it on another OS."""
+    if not stored_path:
+        return stored_path
+    path = Path(stored_path.replace("\\", "/"))
+    if path.parent.name in {"images", "versions", "thumbnails"}:
+        local_path = DATA_ROOT / path.parent.name / path.name
+        if local_path.is_file():
+            return str(local_path)
+    return str(path)
+
+
 def _ensure_dirs() -> None:
     for d in (IMAGES_DIR, VERSIONS_DIR, THUMBS_DIR):
         d.mkdir(parents=True, exist_ok=True)
