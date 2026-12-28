@@ -20,7 +20,7 @@ Open `http://localhost:8501`. You can browse the bundled image and its saved ver
 
 ## Demo
 
-1. Open **Image Library** to view the bundled photo or upload a PNG, JPEG, or WebP.
+1. Under **Add a photo**, choose or drop a PNG, JPEG, WebP, or HEIC file up to 20 MB. Click **Add and open in editor**. You can upload and edit without an API key.
 2. With a working Gemini key, caption and index an image, then search for it using a short description. Search compares the query embedding with saved caption embeddings using cosine similarity.
 3. In **Edit Image**, choose **Quick edit** to try a look, adjust brightness and contrast, or rotate the photo without an API key. Compare the source and preview, then **Save as new version** or download the PNG. Select a saved version under **Start from** to edit it again.
 4. Choose **Gemini** for prompt-based generation, which requires a visitor-provided API key. Hosted uploads and edits are stored for the current browser session. Download any image you want to keep.
