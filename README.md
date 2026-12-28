@@ -28,7 +28,8 @@ Open `http://localhost:8501`. You can browse the bundled image and its saved ver
 | Component | Role |
 |---|---|
 | `app/main.py` | Library, search, and editing pages |
-| `app/ai_clients.py` | Gemini captioning and embeddings, plus direct source-image editing |
+| `app/ai_clients.py` | Gemini captioning and embeddings |
+| `app/gemini_image.py` | Direct source-image editing with the Gemini HTTP API |
 | `app/database.py` | SQLite storage for images, versions, and search history |
 | `app/image_utils.py` | Image storage, thumbnail generation, and path resolution for moved libraries |
 
