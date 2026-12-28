@@ -11,18 +11,18 @@ import sqlite3
 import os
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent.parent / "data" / "image_editor.db"
+from runtime import data_root
 
 
 def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+    conn = sqlite3.connect(str((data_root() / "image_editor.db")), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def init_db() -> None:
     """Create tables and migrate existing schema if needed."""
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    (data_root() / "image_editor.db").parent.mkdir(parents=True, exist_ok=True)
     with get_conn() as conn:
         # Core tables
         conn.executescript("""
