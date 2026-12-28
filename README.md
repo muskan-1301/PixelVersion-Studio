@@ -38,3 +38,7 @@ Gemini editing sends the selected image and instruction directly to the Gemini i
 ## Verification
 
 The bundled media and version files use paths resolved within the current checkout. The local checks exercised the Streamlit pages and SQLite storage. Search and new-edit checks use simulated provider responses. Live Gemini and image-generation calls require a credentialed run.
+
+### Gemini Guided
+
+Choose **Gemini Guided** and enter a Gemini API key with Flash Lite quota. Describe a look, brightness or contrast change, or clockwise rotation. Gemini reads the selected photo and returns a structured edit plan. Pillow applies the supported adjustments locally. **Gemini Image** is the separate paid mode for generative edits such as replacing a background.
