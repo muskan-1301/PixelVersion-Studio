@@ -1,5 +1,7 @@
 # PixelVersion Studio
 
+**Live demo** · [Open PixelVersion Studio](https://pixelversion-muskan.streamlit.app/)
+
 **Saras course** · Automate with Gen AI & Agents
 **Student** · Muskan Dawar
 
