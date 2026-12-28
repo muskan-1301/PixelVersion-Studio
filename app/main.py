@@ -51,6 +51,7 @@ from image_utils import (
     human_filesize,
 )
 from ai_clients import caption_image, edit_image, embed_text, cosine_similarity
+from runtime import gemini_key
 
 # ── Initialise DB (with Week 3 migration) ────────────────────────────────────
 init_db()
@@ -110,13 +111,13 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### ⚙️ AI Engine")
-    gem_ok = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    gem_ok = bool(gemini_key())
     st.markdown(f"{'✅' if gem_ok else '❌'} **Gemini AI Active**", unsafe_allow_html=True)
 
     if not gem_ok:
         k = st.text_input("Enter Gemini API key", type="password")
         if k:
-            os.environ["GEMINI_API_KEY"] = k
+            st.session_state["_pixel_gemini_key"] = k
             st.rerun()
 
     st.divider()
@@ -151,7 +152,8 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     st.divider()
-    st.caption(f"Storage:\n`{ROOT / 'data' / 'images'}`")
+    if "_pixel_data_root" in st.session_state:
+        st.caption("Hosted demo. Uploads and edits are private to this session and reset when it ends.")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
