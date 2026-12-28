@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 from dotenv import load_dotenv
 
 # ── Path setup ───────────────────────────────────────────────────────────────
@@ -52,7 +52,10 @@ from image_utils import (
     human_filesize,
 )
 from ai_clients import caption_image, embed_text, cosine_similarity
-from gemini_image import GEMINI_IMAGE_MODEL, GeminiEditError, edit_image
+from gemini_image import (
+    EDIT_ROTATIONS, GEMINI_IMAGE_MODEL, GEMINI_PLAN_MODEL, PHOTO_LOOKS, GeminiEditError,
+    apply_adjustments, edit_image, guided_edit,
+)
 from runtime import gemini_key
 
 # ── Initialise DB (with Week 3 migration) ────────────────────────────────────
@@ -488,23 +491,29 @@ def page_edit():
         with st.container(border=True):
             st.subheader("Adjustments")
             source_name = st.selectbox("Start from", list(sources), key=f"source_{image_id}")
-            mode = st.radio("Editing mode", ["Quick edit", "Gemini"], horizontal=True)
+            mode = st.radio("Editing mode", ["Quick edit", "Gemini Guided", "Gemini Image"], horizontal=True)
             if mode == "Quick edit":
-                preset = st.selectbox("Look", ["Original", "Vivid", "Soft matte", "Black and white", "Sepia", "Oil paint"])
+                preset = st.selectbox("Look", PHOTO_LOOKS)
                 light = st.slider("Brightness", 50, 150, 100, format="%d%%")
                 contrast = st.slider("Contrast", 50, 150, 100, format="%d%%")
-                rotation = st.selectbox("Rotate clockwise", [0, 90, 180, 270], format_func=lambda value: f"{value}°")
+                rotation = st.selectbox("Rotate clockwise", EDIT_ROTATIONS, format_func=lambda value: f"{value}°")
                 prompt = f"{source_name} · {preset} · Brightness {light}% · Contrast {contrast}% · Rotate {rotation}°"
             else:
                 prompt_presets = ["Write my own", "Add a calm blue ocean", "Add a dramatic sunset sky",
                                   "Add tropical greenery", "Render as an oil painting",
                                   "Create a snowy winter landscape", "Add city lights at night",
                                   "Convert to high-contrast black and white", "Add studio portrait lighting"]
+                if mode == "Gemini Guided":
+                    prompt_presets = ["Write my own", "Render as an oil painting", "Make it brighter",
+                                      "Convert to high-contrast black and white", "Rotate clockwise by 90 degrees"]
                 prompt_preset = st.selectbox("Prompt preset", prompt_presets)
                 prompt = st.text_area("Edit instruction", value="" if prompt_preset == prompt_presets[0]
                                       else prompt_preset, key=f"prompt_{prompt_preset}",
                                       placeholder="Try a warm sunset palette")
-                st.caption("Gemini receives this photo and instruction. Image editing requires a billing-enabled Gemini project.")
+                if mode == "Gemini Guided":
+                    st.caption("Uses Gemini Flash Lite with your available free quota. PixelVersion applies the suggested adjustments locally.")
+                else:
+                    st.caption("Gemini sends back a generated image. This mode requires a billing-enabled Gemini project.")
                 generate = st.button("Generate preview", disabled=not (gemini_key() and prompt.strip()),
                                      type="primary")
                 if not gemini_key():
@@ -518,41 +527,28 @@ def page_edit():
         before = ImageOps.exif_transpose(photo).convert("RGB")
 
     output = None
+    applied_plan = None
     if mode == "Quick edit":
-        output = before
-        if preset == "Vivid":
-            output = ImageEnhance.Color(output).enhance(1.5)
-        elif preset == "Soft matte":
-            output = ImageEnhance.Contrast(output).enhance(0.72)
-        elif preset == "Black and white":
-            output = ImageOps.grayscale(output).convert("RGB")
-        elif preset == "Sepia":
-            output = ImageOps.colorize(ImageOps.grayscale(output), "#2e2117", "#f5dfb8")
-        elif preset == "Oil paint":
-            brush = output.copy()
-            brush.thumbnail((720, 720), Image.Resampling.LANCZOS)
-            brush = brush.filter(ImageFilter.MedianFilter(size=5)).filter(ImageFilter.SMOOTH_MORE)
-            brush = ImageOps.posterize(brush, 5).resize(output.size, Image.Resampling.BICUBIC)
-            output = Image.blend(brush, output, 0.16)
-        output = ImageEnhance.Brightness(output).enhance(light / 100)
-        output = ImageEnhance.Contrast(output).enhance(contrast / 100)
-        if rotation:
-            output = output.rotate(-rotation, expand=True)
+        output = apply_adjustments(before, preset, light, contrast, rotation)
     else:
         prompt = prompt.strip()
-        preview_key = (image_id, source_name, prompt)
+        preview_key = (mode, image_id, source_name, prompt)
         if generate:
             st.session_state.pop("generated_preview", None)
             try:
                 with st.spinner("Generating preview…"):
-                    st.session_state["generated_preview"] = (preview_key, edit_image(source, prompt, "gemini"))
+                    if mode == "Gemini Guided":
+                        rendered, plan_summary = guided_edit(source, before, prompt)
+                    else:
+                        rendered, plan_summary = edit_image(source, prompt, "gemini"), None
+                    st.session_state["generated_preview"] = (preview_key, rendered, plan_summary)
             except GeminiEditError as error:
                 st.error(str(error))
             except (OSError, ValueError):
                 st.error("The image could not be processed. Try a different source photo.")
         saved_preview = st.session_state.get("generated_preview")
         if saved_preview and saved_preview[0] == preview_key:
-            output = saved_preview[1]
+            output, applied_plan = saved_preview[1:]
 
     with canvas:
         first, second = st.columns(2)
@@ -566,8 +562,10 @@ def page_edit():
             else:
                 st.image(output, caption=f"{output.width} × {output.height} px", width="stretch")
         if output is not None:
+            if applied_plan:
+                st.caption(f"Applied adjustments: {applied_plan}")
             save, download = st.columns(2)
-            changed = mode == "Gemini" or (preset, light, contrast, rotation) != ("Original", 100, 100, 0)
+            changed = mode != "Quick edit" or (preset, light, contrast, rotation) != ("Original", 100, 100, 0)
             if save.button("Save as new version", type="primary", disabled=not changed, width="stretch"):
                 number = next_version_num(image_id)
                 path, thumb = save_pil_image(output, image_id, number)
@@ -575,8 +573,8 @@ def page_edit():
                     "id": str(uuid.uuid4()), "image_id": image_id, "version_num": number,
                     "filepath": path, "thumbnail": thumb, "prompt": prompt,
                     "provider": "local" if mode == "Quick edit" else "gemini",
-                    "model": "Pillow" if mode == "Quick edit" else GEMINI_IMAGE_MODEL,
-                    "created_at": timestamp_now(), "notes": None,
+                    "model": {"Quick edit": "Pillow", "Gemini Guided": GEMINI_PLAN_MODEL, "Gemini Image": GEMINI_IMAGE_MODEL}[mode],
+                    "created_at": timestamp_now(), "notes": applied_plan,
                 })
                 st.session_state["saved_version"] = f"Saved version v{number:03d}."
                 st.rerun()
