@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageOps
 from dotenv import load_dotenv
 
 # ── Path setup ───────────────────────────────────────────────────────────────
@@ -107,12 +107,12 @@ section[data-testid="stSidebar"] { background: #1a1d27; }
 
 with st.sidebar:
     st.title("🎨 PixelVersion Studio")
-    st.caption("Powered by Google Gemini Vision & Generative AI")
+    st.caption("Photo editing and version history")
     st.divider()
 
     st.markdown("### ⚙️ AI Engine")
     gem_ok = bool(gemini_key())
-    st.markdown(f"{'✅' if gem_ok else '❌'} **Gemini AI Active**", unsafe_allow_html=True)
+    st.caption("Gemini connected" if gem_ok else "Gemini is optional. Quick edits are available without a key.")
 
     if not gem_ok:
         k = st.text_input("Enter Gemini API key", type="password")
@@ -149,6 +149,8 @@ with st.sidebar:
     page = st.radio(
         "Go to",
         ["📚 Image Library", "🔍 Search", "✏️ Edit Image"],
+        index=2 if "_pixel_data_root" in st.session_state else 0,
+        key="navigation",
         label_visibility="collapsed",
     )
     st.divider()
@@ -266,10 +268,8 @@ def page_library():
 
             bcol1, bcol2 = st.columns(2)
             with bcol1:
-                if st.button("✏️ Edit", key=f"edit_{img_row['id']}", width="stretch"):
-                    st.session_state["selected_image_id"] = img_row["id"]
-                    st.session_state["_page_override"] = "✏️ Edit Image"
-                    st.rerun()
+                st.button("✏️ Edit", key=f"edit_{img_row['id']}", width="stretch",
+                          on_click=open_editor, args=(img_row["id"],))
             with bcol2:
                 if st.button("🗑️", key=f"del_{img_row['id']}", width="stretch", help="Delete image"):
                     for path in [media_path(img_row["filepath"]), media_path(img_row["thumbnail"])]:
@@ -404,10 +404,8 @@ def page_search():
 
                                 bcol1, bcol2 = st.columns([1, 1])
                                 with bcol1:
-                                    if st.button("✏️ Edit this image", key=f"srch_edit_{img_row['id']}", width="stretch"):
-                                        st.session_state["selected_image_id"] = img_row["id"]
-                                        st.session_state["_page_override"] = "✏️ Edit Image"
-                                        st.rerun()
+                                    st.button("✏️ Edit this image", key=f"srch_edit_{img_row['id']}", width="stretch",
+                                              on_click=open_editor, args=(img_row["id"],))
                                 with bcol2:
                                     versions = get_versions(img_row["id"])
                                     st.caption(f"🕒 {len(versions)} version(s)")
@@ -438,216 +436,154 @@ def page_search():
 # PAGE: EDIT IMAGE
 # ══════════════════════════════════════════════════════════════════════════════
 
-PRESET_EDITS = [
-    ("🌊 Add ocean", "Add a calm blue ocean with gentle waves in the background"),
-    ("🌅 Sunset background", "Change the background to a dramatic sunset sky"),
-    ("🌿 Add palm trees & greenery", "Add tropical palm trees and lush greenery into the background"),
-    ("🎨 Oil painting style", "Re-render the entire image in the artistic style of a colorful oil painting"),
-    ("❄️ Snowy winter", "Transform the scene into a snowy winter landscape"),
-    ("🌃 Night scene with lights", "Change the setting to a beautiful nighttime city with glowing bokeh lights"),
-    ("🖤 B&W classic photo", "Convert to a classic black and white high-contrast portrait"),
-    ("✨ Studio portrait lighting", "Enhance with professional cinematic studio lighting"),
-]
-
-
-def set_prompt_preset(text: str):
-    st.session_state["edit_prompt_input"] = text
+def open_editor(image_id):
+    st.session_state["selected_image_id"] = image_id
+    st.session_state["navigation"] = "✏️ Edit Image"
 
 
 def page_edit():
-    st.header("✏️ Edit Image")
-
-    all_images = get_all_images()
-    if not all_images:
-        st.info("No images in your library yet. Go to **📚 Image Library** to upload one!")
+    st.title("Photo editor")
+    st.write("Make an edit, compare it with the source, and save a new version.")
+    images = {row["id"]: row for row in get_all_images()}
+    if not images:
+        st.info("Upload a photo in Image Library to get started.")
         return
 
-    img_options = {f"{r['filename']}  [{r['id'][:8]}]": r["id"] for r in all_images}
-    default_key = None
-    if "selected_image_id" in st.session_state:
-        for k, v in img_options.items():
-            if v == st.session_state["selected_image_id"]:
-                default_key = k
-                break
+    selected = st.session_state.get("selected_image_id")
+    ids = list(images)
+    image_id = st.selectbox("Photo", ids, index=ids.index(selected) if selected in images else 0,
+                            format_func=lambda key: images[key]["filename"])
+    row = images[image_id]
+    versions = {f"v{v['version_num']:03d}": v for v in get_versions(image_id)}
+    sources = {"Original": row, **versions}
+    original = media_path(row["filepath"])
+    if not original or not Path(original).is_file():
+        st.error("The source photo is missing. Choose another photo or upload it again.")
+        return
 
-    selected_label = st.selectbox(
-        "Select image to edit",
-        list(img_options.keys()),
-        index=list(img_options.keys()).index(default_key) if default_key else 0,
-    )
-    image_id = img_options[selected_label]
-    img_row = get_image(image_id)
-    versions = get_versions(image_id)
+    controls, canvas = st.columns([1, 2.35], gap="large")
+    with controls:
+        with st.container(border=True):
+            st.subheader("Adjustments")
+            source_name = st.selectbox("Start from", list(sources), key=f"source_{image_id}")
+            mode = st.radio("Editing mode", ["Quick edit", "Gemini"], horizontal=True)
+            if mode == "Quick edit":
+                preset = st.selectbox("Look", ["Original", "Vivid", "Soft matte", "Black and white", "Sepia"])
+                light = st.slider("Brightness", 50, 150, 100, format="%d%%")
+                contrast = st.slider("Contrast", 50, 150, 100, format="%d%%")
+                rotation = st.selectbox("Rotate clockwise", [0, 90, 180, 270], format_func=lambda value: f"{value}°")
+                prompt = f"{source_name} · {preset} · Brightness {light}% · Contrast {contrast}% · Rotate {rotation}°"
+            else:
+                prompt_presets = ["Write my own", "Add a calm blue ocean", "Add a dramatic sunset sky",
+                                  "Add tropical greenery", "Render as an oil painting",
+                                  "Create a snowy winter landscape", "Add city lights at night",
+                                  "Convert to high-contrast black and white", "Add studio portrait lighting"]
+                prompt_preset = st.selectbox("Prompt preset", prompt_presets)
+                prompt = st.text_area("Edit instruction", value="" if prompt_preset == prompt_presets[0]
+                                      else prompt_preset, key=f"prompt_{prompt_preset}",
+                                      placeholder="Try a warm sunset palette")
+                st.caption("Gemini uses your API key. The scene description is sent to the image generation service.")
+                generate = st.button("Generate preview", disabled=not (gemini_key() and prompt.strip()),
+                                     type="primary")
+                if not gemini_key():
+                    st.info("Add a Gemini key in the sidebar or switch to Quick edit.")
 
-    left, right = st.columns([3, 2])
+    source = media_path(sources[source_name]["filepath"])
+    if not source or not Path(source).is_file():
+        st.error("This version’s file is missing. Select Original to continue.")
+        return
+    with Image.open(source) as photo:
+        before = ImageOps.exif_transpose(photo).convert("RGB")
 
-    with left:
-        st.markdown("<div class='section-header'>📌 Current View</div>", unsafe_allow_html=True)
-
-        ver_labels = ["Original"] + [f"v{v['version_num']:03d}" for v in versions]
-        if len(ver_labels) == 1:
-            ver_choice = "Original"
-            st.caption("📌 Viewing: **Original** — no edits applied yet")
-        else:
-            ver_choice = st.select_slider("Version", options=ver_labels, value=ver_labels[-1])
-
-        active_path = media_path(img_row["filepath"]) if ver_choice == "Original" else \
-            media_path(next(v for v in versions if v["version_num"] == int(ver_choice[1:]))["filepath"])
-
-        if Path(active_path).exists():
-            st.image(active_path, width="stretch", caption=ver_choice)
-        else:
-            st.error("⚠️ Image file not found on disk.")
-
-        # Metadata
-        meta_col1, meta_col2 = st.columns(2)
-        with meta_col1:
-            if img_row["width"]:
-                st.caption(f"📐 {img_row['width']} × {img_row['height']} px")
-        with meta_col2:
-            if img_row["file_size"]:
-                st.caption(f"💾 {human_filesize(img_row['file_size'])}")
-
-        if img_row["caption"]:
-            st.markdown(f"> 🤖 **Gemini Caption:** {img_row['caption']}")
-
-        if st.button("🔄 Re-generate caption with Gemini"):
-            with st.spinner("Analyzing image..."):
-                try:
-                    cap = caption_image(media_path(img_row["filepath"]), "gemini")
-                    emb = embed_text(cap, "gemini")
-                    update_image_caption(image_id, cap, json.dumps(emb), "gemini")
-                    st.success(f"Caption updated: {cap}")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"❌ Captioning error: {e}")
-
-    with right:
-        st.markdown("<div class='section-header'>🕒 Version History</div>", unsafe_allow_html=True)
-
-        if not versions:
-            st.info("No edits yet. Apply an edit below to create version v001.")
-        else:
-            st.caption(f"**{len(versions)} version(s)** saved")
-            for v in reversed(versions):
-                version_path = media_path(v["filepath"])
-                thumbnail = media_path(v["thumbnail"])
-                with st.container():
-                    t_col, i_col = st.columns([2, 3])
-                    with t_col:
-                        st.markdown(
-                            f"**v{v['version_num']:03d}**  \n"
-                            f"🕐 {v['created_at'][11:16]}  \n"
-                            f"📅 {v['created_at'][:10]}  \n"
-                            f"🤖 Gemini AI"
-                        )
-                        st.caption(f"_{v['prompt'][:60] if v['prompt'] else ''}..._")
-                    with i_col:
-                        if thumbnail and Path(thumbnail).is_file():
-                            st.image(thumbnail, width="stretch")
-                        elif version_path and Path(version_path).is_file():
-                            st.image(version_path, width="stretch")
-
-                    if version_path and Path(version_path).is_file():
-                        with open(version_path, "rb") as f:
-                            st.download_button(
-                                f"⬇️ Download v{v['version_num']:03d}",
-                                data=f,
-                                file_name=f"{img_row['filename'].rsplit('.', 1)[0]}_v{v['version_num']:03d}.png",
-                                mime="image/png",
-                                key=f"dl_{v['id']}",
-                                width="stretch",
-                            )
-                    st.divider()
-
-    # ── Edit Panel ─────────────────────────────────────────────────────────────
-    st.markdown("<div class='section-header'>🛠️ Apply an Edit</div>", unsafe_allow_html=True)
-
-    if "edit_prompt_input" not in st.session_state:
-        st.session_state["edit_prompt_input"] = ""
-
-    st.markdown("**Quick Presets** *(click any to load into the box)*:")
-    preset_cols = st.columns(4)
-    for idx, (label, prompt_text) in enumerate(PRESET_EDITS):
-        with preset_cols[idx % 4]:
-            st.button(label, width="stretch", key=f"preset_{idx}",
-                      on_click=set_prompt_preset, args=(prompt_text,))
-
-    edit_prompt = st.text_area(
-        "✍️ Natural Language Edit Instruction",
-        key="edit_prompt_input",
-        placeholder="e.g. Add a calm blue ocean in the background, change the sky to purple, make it oil painting style...",
-        height=85,
-    )
-
-    apply_col, preview_col = st.columns([1, 1])
-    with apply_col:
-        apply_edit = st.button("🚀 Apply Edit", type="primary", width="stretch",
-                               disabled=not edit_prompt.strip())
-    with preview_col:
-        compare = st.checkbox("Side-by-side comparison after edit", value=True)
-
-    if apply_edit and edit_prompt.strip():
-        with st.spinner("✨ Gemini Vision is analyzing and generating the edit..."):
+    output = None
+    if mode == "Quick edit":
+        output = before
+        if preset == "Vivid":
+            output = ImageEnhance.Color(output).enhance(1.5)
+        elif preset == "Soft matte":
+            output = ImageEnhance.Contrast(output).enhance(0.72)
+        elif preset == "Black and white":
+            output = ImageOps.grayscale(output).convert("RGB")
+        elif preset == "Sepia":
+            output = ImageOps.colorize(ImageOps.grayscale(output), "#2e2117", "#f5dfb8")
+        output = ImageEnhance.Brightness(output).enhance(light / 100)
+        output = ImageEnhance.Contrast(output).enhance(contrast / 100)
+        if rotation:
+            output = output.rotate(-rotation, expand=True)
+    else:
+        prompt = prompt.strip()
+        preview_key = (image_id, source_name, prompt)
+        if generate:
+            st.session_state.pop("generated_preview", None)
             try:
-                edited_pil = edit_image(media_path(img_row["filepath"]), edit_prompt.strip(), "gemini")
-                vnum = next_version_num(image_id)
-                filepath, thumb = save_pil_image(edited_pil, image_id, vnum)
+                with st.spinner("Generating preview…"):
+                    st.session_state["generated_preview"] = (preview_key, edit_image(source, prompt, "gemini"))
+            except Exception:
+                st.error("Image generation failed. Check your key and provider availability, or try Quick edit.")
+        saved_preview = st.session_state.get("generated_preview")
+        if saved_preview and saved_preview[0] == preview_key:
+            output = saved_preview[1]
 
+    with canvas:
+        first, second = st.columns(2)
+        with first:
+            st.subheader("Before")
+            st.image(before, caption=source_name, width="stretch")
+        with second:
+            st.subheader("Preview")
+            if output is None:
+                st.info("Generate a preview to compare it with the source.")
+            else:
+                st.image(output, caption=f"{output.width} × {output.height} px", width="stretch")
+        if output is not None:
+            save, download = st.columns(2)
+            changed = mode == "Gemini" or (preset, light, contrast, rotation) != ("Original", 100, 100, 0)
+            if save.button("Save as new version", type="primary", disabled=not changed, width="stretch"):
+                number = next_version_num(image_id)
+                path, thumb = save_pil_image(output, image_id, number)
                 insert_version({
-                    "id": str(uuid.uuid4()),
-                    "image_id": image_id,
-                    "version_num": vnum,
-                    "filepath": filepath,
-                    "thumbnail": thumb,
-                    "prompt": edit_prompt.strip(),
-                    "provider": "gemini",
-                    "model": "gemini-generative",
-                    "created_at": timestamp_now(),
-                    "notes": None,
+                    "id": str(uuid.uuid4()), "image_id": image_id, "version_num": number,
+                    "filepath": path, "thumbnail": thumb, "prompt": prompt,
+                    "provider": "local" if mode == "Quick edit" else "gemini",
+                    "model": "Pillow" if mode == "Quick edit" else "gemini-assisted",
+                    "created_at": timestamp_now(), "notes": None,
                 })
-                st.success(f"✅ Edit saved as **v{vnum:03d}**!")
+                st.session_state["saved_version"] = f"Saved version v{number:03d}."
+                st.rerun()
+            buffer = io.BytesIO()
+            output.save(buffer, format="PNG")
+            download.download_button("Download preview", buffer.getvalue(), "pixelversion-preview.png",
+                                     "image/png", width="stretch")
+        if message := st.session_state.pop("saved_version", None):
+            st.success(message)
 
-                if compare:
-                    c1, c2 = st.columns(2)
-                    with c1:
-                        st.markdown("**Original Image**")
-                        st.image(media_path(img_row["filepath"]), width="stretch")
-                    with c2:
-                        st.markdown(f"**v{vnum:03d} — Edited Result**")
-                        st.image(edited_pil, width="stretch")
+    st.subheader("Version history")
+    if not versions:
+        st.caption("Your saved edits will appear here.")
+    for label, version in reversed(list(versions.items())):
+        with st.expander(f"{label} · {version['created_at'][:16]} UTC"):
+            st.write(version["prompt"] or "Saved edit")
+            path = media_path(version["filepath"])
+            if path and Path(path).is_file():
+                st.image(path, width=240)
+                st.download_button(f"Download {label}", Path(path).read_bytes(),
+                                   f"{Path(row['filename']).stem}_{label}.png", "image/png",
+                                   key=f"dl_{version['id']}")
+    with st.expander("Photo caption"):
+        st.write(row["caption"] or "This photo has no caption yet.")
+        if st.button("Generate caption with Gemini", disabled=not gemini_key()):
+            try:
+                caption = caption_image(original, "gemini")
+                embedding = embed_text(caption, "gemini")
+                update_image_caption(image_id, caption, json.dumps(embedding), "gemini")
+                st.rerun()
+            except Exception:
+                st.error("Captioning failed. Check your key and provider availability.")
 
-                buf = io.BytesIO()
-                edited_pil.save(buf, format="PNG")
-                st.download_button(
-                    "⬇️ Download Edited Image",
-                    data=buf.getvalue(),
-                    file_name=f"{img_row['filename'].rsplit('.', 1)[0]}_v{vnum:03d}.png",
-                    mime="image/png",
-                )
 
-            except Exception as e:
-                st.error(f"❌ Edit failed: {str(e)}")
-                with st.expander("🔍 Error details"):
-                    st.exception(e)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# ROUTER
-# ══════════════════════════════════════════════════════════════════════════════
-
-if "_page_override" in st.session_state:
-    _forced = st.session_state.pop("_page_override")
-    if _forced == "✏️ Edit Image":
-        page_edit()
-    elif _forced == "🔍 Search":
-        page_search()
-    else:
-        page_library()
+if page == "📚 Image Library":
+    page_library()
+elif page == "🔍 Search":
+    page_search()
 else:
-    if page == "📚 Image Library":
-        page_library()
-    elif page == "🔍 Search":
-        page_search()
-    else:
-        page_edit()
+    page_edit()
