@@ -57,9 +57,12 @@ def _load_image_bytes(filepath: str) -> tuple[bytes, str]:
     return p.read_bytes(), mime
 
 
+from runtime import gemini_key
+
+
 def _get_genai_client():
     from google import genai
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = gemini_key()
     return genai.Client(api_key=api_key)
 
 
