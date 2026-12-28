@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sqlite3
 import sys
 import uuid
 from pathlib import Path
@@ -105,6 +106,11 @@ section[data-testid="stSidebar"] { background: #1a1d27; }
 # SIDEBAR
 # ══════════════════════════════════════════════════════════════════════════════
 
+if image_id := st.session_state.pop("pending_editor_photo", None):
+    st.session_state["selected_image_id"] = image_id
+    st.session_state["editor_photo"] = image_id
+    st.session_state["navigation"] = "✏️ Edit Image"
+
 with st.sidebar:
     st.title("🎨 PixelVersion Studio")
     st.caption("Photo editing and version history")
@@ -162,61 +168,70 @@ with st.sidebar:
 # PAGE: IMAGE LIBRARY
 # ══════════════════════════════════════════════════════════════════════════════
 
+def upload_photo():
+    if notice := st.session_state.pop("upload_notice", None):
+        name, caption_skipped = notice
+        st.success(f"Added {name} to your library.")
+        if caption_skipped:
+            st.caption("The photo was saved. Gemini captioning was unavailable.")
+
+    step = st.session_state.get("upload_step", 0)
+    with st.container(border=True):
+        st.subheader("Add a photo")
+        uploaded = st.file_uploader(
+            "Choose or drop a photo", type=["png", "jpg", "jpeg", "webp", "heic", "heif"],
+            key=f"photo_upload_{step}", help="PNG, JPG, WebP, or iPhone HEIC. Up to 20 MB.",
+        )
+        auto_caption = bool(gemini_key()) and st.checkbox("Caption and index with Gemini")
+        if not st.button("Add and open in editor", key="add_photo", type="primary",
+                         disabled=uploaded is None):
+            return
+        try:
+            image_id, filepath, thumbnail, metadata = save_uploaded_image(uploaded)
+        except ValueError as error:
+            st.error(str(error))
+            return
+        except OSError:
+            st.error("The photo could not be saved. Try uploading it again.")
+            return
+
+        try:
+            insert_image({
+                "id": image_id,
+                "filename": uploaded.name,
+                "filepath": filepath,
+                "thumbnail": thumbnail,
+                "uploaded_at": timestamp_now(),
+                **metadata,
+            })
+        except sqlite3.Error:
+            Path(filepath).unlink(missing_ok=True)
+            Path(thumbnail).unlink(missing_ok=True)
+            st.error("The library could not save the photo. Try uploading it again.")
+            return
+
+        caption_skipped = False
+        if auto_caption:
+            try:
+                with st.spinner("Captioning with Gemini…"):
+                    caption = caption_image(filepath, "gemini")
+                    embedding = embed_text(caption, "gemini")
+                    update_image_caption(image_id, caption, json.dumps(embedding), "gemini")
+            except Exception:
+                caption_skipped = True
+
+        st.session_state["upload_step"] = step + 1
+        st.session_state["upload_notice"] = (uploaded.name, caption_skipped)
+        st.session_state["pending_editor_photo"] = image_id
+        st.rerun()
+
+
 def page_library():
     st.header("📚 Image Library")
 
-    # ── Upload ────────────────────────────────────────────────────────────────
-    with st.expander("⬆️ Upload a new image", expanded=False):
-        up = st.file_uploader(
-            "Choose an image",
-            type=["png", "jpg", "jpeg", "webp"],
-            label_visibility="collapsed",
-        )
-        col_up1, col_up2 = st.columns([3, 1])
-        with col_up2:
-            auto_caption = st.checkbox("Auto-caption & index with Gemini", value=True)
-
-        if up and st.button("Upload & Save", type="primary"):
-            with st.spinner("Saving image..."):
-                try:
-                    img_id, filepath, thumb, metadata = save_uploaded_image(up)
-                    caption, embedding_json = "", ""
-
-                    if auto_caption:
-                        with st.spinner("🤖 Gemini Vision is analyzing your image..."):
-                            try:
-                                caption = caption_image(filepath, "gemini")
-                                emb = embed_text(caption, "gemini")
-                                embedding_json = json.dumps(emb)
-                            except Exception as e:
-                                st.warning(f"⚠️ Auto-caption skipped: {e}")
-
-                    insert_image({
-                        "id": img_id,
-                        "filename": up.name,
-                        "filepath": filepath,
-                        "thumbnail": thumb,
-                        "caption": caption,
-                        "embedding": embedding_json,
-                        "uploaded_at": timestamp_now(),
-                        "provider": "gemini" if caption else None,
-                        "tags": "",
-                        "width": metadata.get("width"),
-                        "height": metadata.get("height"),
-                        "file_size": metadata.get("file_size"),
-                    })
-                    st.success(f"✅ Uploaded **{up.name}**")
-                    if caption:
-                        st.info(f"🤖 **Gemini Caption:** {caption}")
-                    if metadata.get("width"):
-                        st.caption(f"📐 {metadata['width']}×{metadata['height']} · {human_filesize(metadata.get('file_size', 0))}")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"❌ Upload failed: {e}")
-
     # ── Bulk Re-Index ─────────────────────────────────────────────────────────
     unindexed = get_images_without_embeddings()
-    if unindexed:
+    if unindexed and gemini_key():
         st.warning(f"⚠️ **{len(unindexed)} image(s)** are not indexed yet — they won't appear in search results.")
         if st.button(f"🔄 Bulk Re-Index {len(unindexed)} Image(s) with Gemini", type="primary"):
             progress = st.progress(0, text="Starting...")
@@ -438,6 +453,7 @@ def page_search():
 
 def open_editor(image_id):
     st.session_state["selected_image_id"] = image_id
+    st.session_state["editor_photo"] = image_id
     st.session_state["navigation"] = "✏️ Edit Image"
 
 
@@ -452,7 +468,7 @@ def page_edit():
     selected = st.session_state.get("selected_image_id")
     ids = list(images)
     image_id = st.selectbox("Photo", ids, index=ids.index(selected) if selected in images else 0,
-                            format_func=lambda key: images[key]["filename"])
+                            format_func=lambda key: images[key]["filename"], key="editor_photo")
     row = images[image_id]
     versions = {f"v{v['version_num']:03d}": v for v in get_versions(image_id)}
     sources = {"Original": row, **versions}
@@ -580,6 +596,9 @@ def page_edit():
             except Exception:
                 st.error("Captioning failed. Check your key and provider availability.")
 
+
+if page != "🔍 Search":
+    upload_photo()
 
 if page == "📚 Image Library":
     page_library()
