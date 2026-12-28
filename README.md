@@ -28,11 +28,11 @@ Open `http://localhost:8501`. You can browse the bundled image and its saved ver
 | Component | Role |
 |---|---|
 | `app/main.py` | Library, search, and editing pages |
-| `app/ai_clients.py` | Gemini captioning and embeddings, plus edit prompt preparation and generation |
+| `app/ai_clients.py` | Gemini captioning and embeddings, plus direct source-image editing |
 | `app/database.py` | SQLite storage for images, versions, and search history |
 | `app/image_utils.py` | Image storage, thumbnail generation, and path resolution for moved libraries |
 
-The edit flow prepares a prompt with Gemini and sends the prompt to the image-generation service. If image generation fails after planning, the app can fall back to a local color adjustment. A fallback may not match the requested edit. Live AI features need an internet connection and a valid Gemini key.
+Gemini editing sends the selected image and instruction directly to the Gemini image model. It asks Gemini to preserve the subject and framing. A failed request displays an error. Quick edit runs locally without a key. Gemini image editing requires model access and available quota in the Google AI project.
 
 ## Verification
 
