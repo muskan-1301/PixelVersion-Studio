@@ -51,7 +51,7 @@ from image_utils import (
     timestamp_now,
     human_filesize,
 )
-from ai_clients import caption_image, edit_image, embed_text, cosine_similarity
+from ai_clients import GEMINI_IMAGE_MODEL, GeminiEditError, caption_image, edit_image, embed_text, cosine_similarity
 from runtime import gemini_key
 
 # ── Initialise DB (with Week 3 migration) ────────────────────────────────────
@@ -118,7 +118,7 @@ with st.sidebar:
 
     st.markdown("### ⚙️ AI Engine")
     gem_ok = bool(gemini_key())
-    st.caption("Gemini connected" if gem_ok else "Gemini is optional. Quick edits are available without a key.")
+    st.caption("Gemini API key added" if gem_ok else "Gemini is optional. Quick edits are available without a key.")
 
     if not gem_ok:
         k = st.text_input("Enter Gemini API key", type="password")
@@ -498,7 +498,7 @@ def page_edit():
                 prompt = st.text_area("Edit instruction", value="" if prompt_preset == prompt_presets[0]
                                       else prompt_preset, key=f"prompt_{prompt_preset}",
                                       placeholder="Try a warm sunset palette")
-                st.caption("Gemini uses your API key. The scene description is sent to the image generation service.")
+                st.caption("The selected photo and edit instruction are sent to Gemini using your API key.")
                 generate = st.button("Generate preview", disabled=not (gemini_key() and prompt.strip()),
                                      type="primary")
                 if not gemini_key():
@@ -534,8 +534,12 @@ def page_edit():
             try:
                 with st.spinner("Generating preview…"):
                     st.session_state["generated_preview"] = (preview_key, edit_image(source, prompt, "gemini"))
+            except GeminiEditError as error:
+                st.error(str(error))
+            except (OSError, ValueError):
+                st.error("The image could not be processed. Try a different source photo.")
             except Exception:
-                st.error("Image generation failed. Check your key and provider availability, or try Quick edit.")
+                st.error("Could not reach Gemini. Try generating the preview again.")
         saved_preview = st.session_state.get("generated_preview")
         if saved_preview and saved_preview[0] == preview_key:
             output = saved_preview[1]
@@ -561,7 +565,7 @@ def page_edit():
                     "id": str(uuid.uuid4()), "image_id": image_id, "version_num": number,
                     "filepath": path, "thumbnail": thumb, "prompt": prompt,
                     "provider": "local" if mode == "Quick edit" else "gemini",
-                    "model": "Pillow" if mode == "Quick edit" else "gemini-assisted",
+                    "model": "Pillow" if mode == "Quick edit" else GEMINI_IMAGE_MODEL,
                     "created_at": timestamp_now(), "notes": None,
                 })
                 st.session_state["saved_version"] = f"Saved version v{number:03d}."
