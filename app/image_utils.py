@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from runtime import DEFAULT_DATA, data_root
 THUMB_SIZE = (256, 256)
@@ -35,30 +35,52 @@ def _ensure_dirs() -> None:
 
 
 def save_uploaded_image(uploaded_file) -> tuple[str, str, str, dict]:
-    """
-    Persist a Streamlit UploadedFile.
-    Returns (image_id, filepath, thumbnail_path, metadata_dict).
-    """
+    """Validate an upload before writing its image and thumbnail."""
+    contents = uploaded_file.getvalue()
+    if len(contents) > 20 * 1024 * 1024:
+        raise ValueError("This photo is over 20 MB. Choose a smaller file.")
+    suffix = Path(uploaded_file.name).suffix.lower()
+    file_data = contents
+    try:
+        if suffix in {".heic", ".heif"}:
+            from pillow_heif import register_heif_opener
+
+            register_heif_opener()
+
+        with Image.open(io.BytesIO(contents)) as source:
+            if source.width * source.height > 50_000_000:
+                raise ValueError("This photo is over 50 megapixels. Reduce its dimensions and try again.")
+            if source.format not in {"PNG", "JPEG", "WEBP", "HEIF"}:
+                raise ValueError("Choose a PNG, JPG, WebP, or HEIC photo.")
+            photo = ImageOps.exif_transpose(source)
+            width, height = photo.size
+            if source.format == "HEIF":
+                converted = io.BytesIO()
+                photo.convert("RGB").save(converted, format="JPEG", quality=95)
+                file_data = converted.getvalue()
+                suffix = ".jpg"
+            else:
+                suffix = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[source.format]
+            thumbnail = photo.convert("RGB")
+            thumbnail.thumbnail(THUMB_SIZE)
+    except (OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise ValueError("This image could not be opened. Choose a valid PNG, JPG, WebP, or HEIC photo.") from error
+
     _ensure_dirs()
     image_id = str(uuid.uuid4())
-    suffix = Path(uploaded_file.name).suffix.lower() or ".png"
-    dest = (data_root() / "images") / f"{image_id}{suffix}"
-
-    img_bytes = uploaded_file.read()
-    dest.write_bytes(img_bytes)
-
-    # Extract metadata
+    dest = data_root() / "images" / f"{image_id}{suffix}"
+    thumb_path = data_root() / "thumbnails" / f"orig_{image_id}.jpg"
     try:
-        img = Image.open(str(dest))
-        width, height = img.size
-    except Exception:
-        width, height = None, None
+        dest.write_bytes(file_data)
+        thumbnail.save(thumb_path, format="JPEG", quality=80)
+    except OSError:
+        dest.unlink(missing_ok=True)
+        thumb_path.unlink(missing_ok=True)
+        raise
 
-    file_size = dest.stat().st_size
-
-    thumb_path = make_thumbnail(str(dest), image_id, prefix="orig")
-    metadata = {"width": width, "height": height, "file_size": file_size}
-    return image_id, str(dest), thumb_path, metadata
+    return image_id, str(dest), str(thumb_path), {
+        "width": width, "height": height, "file_size": len(file_data),
+    }
 
 
 def save_pil_image(img: Image.Image, image_id: str, version_num: int) -> tuple[str, str]:
