@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from dotenv import load_dotenv
 
 # ── Path setup ───────────────────────────────────────────────────────────────
@@ -119,6 +119,11 @@ with st.sidebar:
     st.markdown("### ⚙️ AI Engine")
     gem_ok = bool(gemini_key())
     st.caption("Gemini API key added" if gem_ok else "Gemini is optional. Quick edits are available without a key.")
+
+    if "_pixel_gemini_key" in st.session_state and st.button("Change API key"):
+        st.session_state.pop("_pixel_gemini_key", None)
+        st.session_state.pop("generated_preview", None)
+        st.rerun()
 
     if not gem_ok:
         k = st.text_input("Enter Gemini API key", type="password")
@@ -484,7 +489,7 @@ def page_edit():
             source_name = st.selectbox("Start from", list(sources), key=f"source_{image_id}")
             mode = st.radio("Editing mode", ["Quick edit", "Gemini"], horizontal=True)
             if mode == "Quick edit":
-                preset = st.selectbox("Look", ["Original", "Vivid", "Soft matte", "Black and white", "Sepia"])
+                preset = st.selectbox("Look", ["Original", "Vivid", "Soft matte", "Black and white", "Sepia", "Oil paint"])
                 light = st.slider("Brightness", 50, 150, 100, format="%d%%")
                 contrast = st.slider("Contrast", 50, 150, 100, format="%d%%")
                 rotation = st.selectbox("Rotate clockwise", [0, 90, 180, 270], format_func=lambda value: f"{value}°")
@@ -498,7 +503,7 @@ def page_edit():
                 prompt = st.text_area("Edit instruction", value="" if prompt_preset == prompt_presets[0]
                                       else prompt_preset, key=f"prompt_{prompt_preset}",
                                       placeholder="Try a warm sunset palette")
-                st.caption("The selected photo and edit instruction are sent to Gemini using your API key.")
+                st.caption("Gemini receives this photo and instruction. Image editing requires a billing-enabled Gemini project.")
                 generate = st.button("Generate preview", disabled=not (gemini_key() and prompt.strip()),
                                      type="primary")
                 if not gemini_key():
@@ -522,6 +527,12 @@ def page_edit():
             output = ImageOps.grayscale(output).convert("RGB")
         elif preset == "Sepia":
             output = ImageOps.colorize(ImageOps.grayscale(output), "#2e2117", "#f5dfb8")
+        elif preset == "Oil paint":
+            brush = output.copy()
+            brush.thumbnail((720, 720), Image.Resampling.LANCZOS)
+            brush = brush.filter(ImageFilter.MedianFilter(size=5)).filter(ImageFilter.SMOOTH_MORE)
+            brush = ImageOps.posterize(brush, 5).resize(output.size, Image.Resampling.BICUBIC)
+            output = Image.blend(brush, output, 0.16)
         output = ImageEnhance.Brightness(output).enhance(light / 100)
         output = ImageEnhance.Contrast(output).enhance(contrast / 100)
         if rotation:
@@ -538,8 +549,6 @@ def page_edit():
                 st.error(str(error))
             except (OSError, ValueError):
                 st.error("The image could not be processed. Try a different source photo.")
-            except Exception:
-                st.error("Could not reach Gemini. Try generating the preview again.")
         saved_preview = st.session_state.get("generated_preview")
         if saved_preview and saved_preview[0] == preview_key:
             output = saved_preview[1]
