@@ -51,7 +51,8 @@ from image_utils import (
     timestamp_now,
     human_filesize,
 )
-from ai_clients import GEMINI_IMAGE_MODEL, GeminiEditError, caption_image, edit_image, embed_text, cosine_similarity
+from ai_clients import caption_image, embed_text, cosine_similarity
+from gemini_image import GEMINI_IMAGE_MODEL, GeminiEditError, edit_image
 from runtime import gemini_key
 
 # ── Initialise DB (with Week 3 migration) ────────────────────────────────────
