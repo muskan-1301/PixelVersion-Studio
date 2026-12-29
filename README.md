@@ -1,6 +1,6 @@
 # PixelVersion Studio
 
-**Live demo** · [Open PixelVersion Studio](https://pixelversion-muskan.streamlit.app/)
+> This project has been superseded by [PixelVersion Flash Studio](https://github.com/muskan-1301/PixelVersion-Flash-Studio). [Open the current live app](https://pixelversion-flash-muskan.streamlit.app/).
 
 **Saras course** · Automate with Gen AI & Agents
 **Student** · Muskan Dawar
